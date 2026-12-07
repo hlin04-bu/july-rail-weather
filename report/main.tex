@@ -1,0 +1,190 @@
+% !TeX program = xelatex
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx,booktabs,amsmath,float}
+\usepackage[hidelinks]{hyperref}
+\title{Weather and July Train Arrival Delays in Great Britain}
+\author{Hugo Lin\\MA 678 Applied Statistical Modeling\\Boston University MSSP}
+\date{December 7, 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+This study examined whether temperature, precipitation, and wind speed were associated with hourly mean recorded arrival delays across the sampled stations in Great Britain in July 2026. A $5^\circ$C higher area-average temperature was associated with 21.8 seconds longer mean delay after adjustment. Adding weather improved the fit to the full sample, but the calendar-only model predicted the four held-out weeks better.
+
+\section{Study Description}
+
+The Geminos project's arrival records came from National Rail's Historical Service Performance API. The sample covers 380 hours across 20 weekdays (July 6--31, 05:00--23:59 British Summer Time) and 2,052 matched stations in England, Scotland, and Wales. Thirteen station codes without usable coordinates were excluded, accounting for 12,600 scheduled records. Northern Ireland was outside the verified coverage.
+
+\begin{table}[H]
+\centering
+\caption{Rail coverage in the analysis.}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Country & Stations & Scheduled records & Recorded delays \\
+\midrule
+England & 1,618 & 791,300 & 747,768 \\
+Scotland & 340 & 209,840 & 199,497 \\
+Wales & 94 & 9,660 & 7,242 \\
+\midrule
+Total & 2,052 & 1,010,800 & 954,507 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Delay is the actual arrival time minus the scheduled arrival time, in seconds. Recorded delays were averaged by scheduled hour, and each hour received equal weight in the regression. Negative means indicate that trains arrived early on average.
+
+Station coordinates were rounded to whole degrees to select 48 grid points. Hourly weather data came from \href{https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels-timeseries}{ERA5} through \href{https://open-meteo.com/en/docs/historical-weather-api}{Open-Meteo}. Weather averages used station-share weights. All 380 hours matched after conversion from UTC to British Summer Time. Hourly averages ranged from 11.0 to $27.9^\circ$C, 0 to 0.269 mm, and 5.4 to 24.0 km/h. Precipitation covered the preceding hour.
+
+\subsection{Study Diagram}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.71\linewidth]{figures/study-dag-1.png}
+\caption{Location and time can influence both weather and delay. The arrow from weather to delay represents the relationship of interest.}
+\end{figure}
+
+The joint distribution implied by this simplified diagram is
+\[
+p(L,T,W,Y)=p(L)\,p(T)\,p(W\mid L,T)\,p(Y\mid L,T,W).
+\]
+Here $L$ is location, $T$ is time, $W$ is weather, and $Y$ is train delay. The separate root terms represent independence of location and time in the simplified diagram. In the pooled regression, hour and weekday account for recurring schedule patterns. The mix of stations and routes contributing recorded delays can vary by hour, so the estimated weather coefficients describe adjusted associations.
+
+\subsection{Missing Data}
+
+There were 56,293 scheduled records without a delay (5.57\%). Each of the 380 hours still had recorded delays available for its mean. Missing delay rates were 5.85\% in hours with zero area-average precipitation and 5.40\% in hours with positive area-average precipitation.
+
+\begin{description}
+\item[Missing completely at random (MCAR).] The chance that a delay is missing is independent of both recorded information and the actual delay. For example, a random loss of records unrelated to weather, station, schedule, or delay would fit MCAR.
+\item[Missing at random (MAR).] The chance that a delay is missing can depend on recorded information such as station, weather, or scheduled hour. Within groups with the same recorded information, missingness is independent of the actual delay. For example, some stations could have less complete reporting while early and late arrivals at those stations are equally likely to be recorded under the same conditions.
+\item[Missing not at random (MNAR).] The chance that a delay is missing can still depend on how late the train was after accounting for recorded information. For example, an unusually late train might be more likely to lack a delay record than an on-time train at the same station under otherwise similar conditions.
+\end{description}
+
+MCAR and MAR were plausible working explanations because recording or data-entry issues could account for some missing records. Some very late arrivals do appear in the data. The rates and observed delays do not establish the missingness mechanism. The analysis therefore focuses on the hourly means of \emph{recorded} delays.
+
+\clearpage
+\section{Exploratory Data Analysis}
+
+The 24 hours with area-average temperature at or above $25^\circ$C averaged 93.6 seconds of recorded delay. The other 356 hours averaged 32.3 seconds. The unadjusted temperature correlation was 0.62. These comparisons combine hours across the service day before adjustment for schedule or other weather variables.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/temperature-delay-99th.png}
+\caption{Each dot represents one hour. The vertical axis is zoomed to the 99th percentile of delay. The fitted line uses all 380 hours.}
+\end{figure}
+
+The wind line is nearly flat ($r=0.08$), and the precipitation line slopes slightly downward ($r=-0.10$). Precipitation was 0.01 mm or less in 254 of the 380 hours. This covers only July weekdays, and a small network average can include rain in one part of the country. More months would give a wider range of rain and snow conditions.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.94\linewidth]{figures/wind-precipitation-and-delay-1.png}
+\caption{Wind speed and precipitation against hourly mean delay, with unadjusted fitted lines. The vertical axes are zoomed to the 99th percentile.}
+\end{figure}
+
+\clearpage
+\section{Statistical Analysis}
+
+\subsection{Linear Regression}
+
+Multiple linear regression was fitted with \texttt{lm()} in R. Hourly mean delay is a continuous outcome, and the regression estimates each weather association while holding the schedule and the other weather variables fixed. Let $Y_i$ be mean recorded delay, $T_i$ temperature in degrees Celsius, $P_i$ precipitation in mm, and $V_i$ wind speed in km/h. Scheduled hour $h_i$ and weekday $d_i$ are categorical, with 05:00 and Monday as reference categories.
+\[
+\mathrm{E}(Y_i\mid T_i,P_i,V_i,h_i,d_i)
+=\alpha+\gamma_{h_i}+\delta_{d_i}
++\beta_T(T_i/5)+\beta_P(P_i/0.1)+\beta_V(V_i/10).
+\]
+In the equation, $\alpha$ is the intercept, and $\gamma_{h_i}$ and $\delta_{d_i}$ adjust for the hour and weekday.
+
+Dividing temperature by 5 gives a coefficient for a $5^\circ$C difference. For example, $20^\circ$C becomes 4 and $25^\circ$C becomes 5, so the scaled predictor increases by one unit. Using temperature in degrees Celsius would give the same fitted delays and a coefficient of about 4.4 seconds per $1^\circ$C. The rescaling makes the coefficient easier to read.
+
+Dividing wind speed by 10 gives an estimate per 10 km/h. Dividing precipitation by 0.1 gives an estimate per 0.1 mm, a useful increment given that the maximum hourly area average was 0.269 mm. The model treats precipitation as continuous because rainfall can vary across grid points within the same hour.
+
+The main target is $\beta_T$, the difference in expected hourly mean recorded delay for a $5^\circ$C higher area-average temperature, holding hour, weekday, precipitation, and wind speed fixed. OLS is unbiased for this coefficient if the conditional mean is correctly specified so the errors have mean zero given the predictors. A causal interpretation would require adequate adjustment for common causes of weather and delay.
+
+\subsection{Regression Results}
+
+Standard errors were clustered by date, with 19 degrees of freedom for the individual two-sided $t$-tests and confidence intervals.
+\begin{table}[H]
+\centering
+\caption{Adjusted associations with hourly mean recorded delay.}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Weather term & Estimate (s) & 95\% CI (s) & $p$-value \\
+\midrule
+Temperature, per $5^\circ$C higher & $+21.8$ & $[0.5,\ 43.2]$ & 0.045 \\
+Precipitation, per 0.1 mm higher & $-9.7$ & $[-19.8,\ 0.4]$ & 0.060 \\
+Wind, per 10 km/h higher & $-5.5$ & $[-23.7,\ 12.7]$ & 0.533 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Each two-sided test asks whether a weather coefficient could be zero after adjustment for the other predictors. At the 5\% significance level, temperature was statistically significant in its individual test ($p=0.045$). The estimated difference was 21.8 seconds more delay per $5^\circ$C, with a 95\% confidence interval from 0.5 to 43.2 seconds more. The wide interval leaves room for an association close to zero.
+
+Precipitation ($p=0.060$) and wind ($p=0.533$) had confidence intervals that included zero and were statistically inconclusive at the 5\% level. The individual tests were evaluated without a multiple-testing adjustment. The joint $F$-test asks whether all three weather coefficients are zero together. Its $p$-value was 0.181, so the weather terms as a group fell short of statistical significance at the 5\% level.
+
+\clearpage
+\subsection{Model Checks}
+
+Figure~\ref{fig:model-checks} checks the model with schedule and weather. A fitted value is the model’s predicted delay for an hour, and a residual is the recorded delay minus the fitted value. In the left panel, the red line summarizes errors at similar fitted delays. It dips to about $-7$ seconds for fitted delays around 50--75 seconds, showing slight overprediction, then rises toward zero. Individual errors are more spread out at higher fitted delays. The largest underprediction was about 129 seconds.
+
+The right panel shows that similar errors often occurred in consecutive hours. Residuals one hour apart on the same date had a correlation of 0.66. For example, several hours near the end of July had above-prediction delays. Date-clustered standard errors account for unequal error variance and dependence within dates when calculating confidence intervals and $p$-values.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\linewidth]{figures/residual-checks-1.png}
+\caption{Residuals against fitted values and in time order. Lines in the right panel connect consecutive hours within each date.}
+\label{fig:model-checks}
+\end{figure}
+
+\subsection{Model Comparison}
+
+Both models were fitted to all 380 hours with \texttt{lm()}, and adjusted $R^2$ came from \texttt{summary()}. For prediction, each model was fitted on three weeks and applied to the fourth with \texttt{predict()}. Each week was held out once, and the prediction errors were pooled. RMSE measures prediction error in seconds, with larger errors receiving more weight. The calendar model uses hour and weekday. The weather model adds the three weather variables.
+
+\begin{table}[H]
+\centering
+\caption{Full-sample fit and four-week held-out prediction error.}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Model & Adjusted $R^2$ & Held-out RMSE (seconds) \\
+\midrule
+Calendar only & 0.526 & 29.4 \\
+Calendar and weather & 0.575 & 36.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+Weather improved full-sample fit, but the calendar-only model had lower error on the held-out weeks. The weather model provided the adjusted weather estimates.
+
+\clearpage
+\subsection{Weather PCA}
+
+Temperature, precipitation, and wind speed were centered and scaled to mean zero and standard deviation one before PCA. This puts weather variables measured in different units on a common scale. PCA then finds combinations of the weather variables that capture the most variation. PC1 captured 39.6\% and PC2 captured 32.1\%, for 71.7\% combined.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.76\linewidth]{figures/weather-pca-biplot-1.png}
+\caption{Weather PCA for 380 hours. Horizontal position shows the standardized PC1 score and vertical position shows the standardized PC2 score. Color indicates whether the recorded mean delay for that hour was positive.}
+\label{fig:weather-pca}
+\end{figure}
+
+\paragraph{Points and colors.}
+Each dot is one scheduled hour, placed according to its scores on the two weather components. Nearby dots have similar weather profiles on these two components. Orange means the recorded mean delay was above zero. Blue means the mean was zero or negative, so recorded trains arrived on time or early on average that hour. Delay was used to color the dots after PCA was fitted using the three weather variables.
+
+\paragraph{Arrows.}
+Each arrow starts at the origin. Its tip gives the weather variable's correlation with PC1 horizontally and with PC2 vertically. Hours farther in the direction an arrow points generally have higher values of that weather variable. A longer arrow means the two displayed components capture more of that variable's variation.
+
+\paragraph{What the plot shows.}
+Along PC2, temperature points up and precipitation points down, so higher scores generally represent warmer, drier hours. Of the 326 orange dots, 202 (62\%) were above zero. Of the 54 blue dots, 53 (98\%) were below zero. Hours with this warmer, drier pattern were more often late on average. The colors indicate whether the hourly mean was above zero.
+
+\clearpage
+\section{Discussion}
+
+Temperature had the clearest association with recorded delays. After adjustment, a $5^\circ$C increase was associated with 21.8 seconds more delay. The PCA also showed that warmer, drier hours were more often late on average. Adding weather improved adjusted $R^2$, but the calendar-only model had the lower held-out RMSE, at 29.4 seconds compared with 36.2 seconds.
+
+A single network average can conceal local weather and delay patterns. The analysis covers one month of weekday service, gives more influence to countries with more included stations and delay records, and relies on recorded arrival delays. Rail congestion and service disruptions were unmeasured. The reported association describes this sample and cannot show how much of the delay was attributable to those conditions.
+
+\subsection{Future Work}
+
+Future analyses could match temperature, precipitation, and wind to individual stations, corridors, and regions by scheduled hour. This would show whether the pooled temperature association holds across the network or is concentrated in particular places. More months of data would cover a wider range of weather. Hourly train counts, throughput, and incident logs could identify busy or disrupted periods and help test whether the association differs during those periods or improves held-out prediction.
+
+\end{document}
