@@ -1,0 +1,287 @@
+---
+title: "Weather and July Train Arrival Delays in Great Britain"
+author: "Hugo Lin"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(dev = "png", dpi = 240, fig.path = "figures/")
+```
+
+## Research question and data
+
+How were temperature, precipitation, and wind speed associated with mean recorded train arrival delay across the sampled stations in Great Britain? The analysis uses 380 scheduled hours across 20 weekdays in July 2026. The rail input came from the supplied dataset and covers located stations in England, Scotland, and Wales. Weather comes from 48 ERA5 points obtained through [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api), weighted by the number of included stations assigned to each point. Each hour receives equal weight. Weather timestamps are converted from UTC to British Summer Time before joining with scheduled arrivals. The cached weather CSV contains the station-weighted means.
+
+```{r merge-data}
+rail <- read.csv("july-gb-arrivals.csv")
+weather <- read.csv("july-gb-weather.csv")
+
+utc <- as.POSIXct(weather$utc_hour, format = "%Y-%m-%d %H:%M", tz = "UTC")
+weather$local_hour <- format(utc, "%Y-%m-%d %H:%M", tz = "Europe/London")
+stopifnot(!anyDuplicated(rail$local_hour), !anyDuplicated(weather$local_hour))
+
+d <- merge(rail, weather, by = "local_hour", all.x = TRUE)
+d$date <- as.Date(substr(d$local_hour, 1, 10))
+d$hour <- factor(substr(d$local_hour, 12, 13))
+d$weekday <- factor(as.POSIXlt(d$date)$wday, levels = 1:5,
+                    labels = c("Mon", "Tue", "Wed", "Thu", "Fri"))
+
+weather_vars <- c("temp_c", "rain_mm", "wind_kmh")
+needed <- c("mean_delay_sec", weather_vars, "hour", "weekday")
+keep <- complete.cases(d[needed])
+stopifnot(nrow(d) == 380L, all(keep))
+d$rain_01mm <- d$rain_mm / 0.1
+d$temp_5c <- d$temp_c / 5
+d$wind_10kmh <- d$wind_kmh / 10
+```
+
+## Study diagram
+
+```{r study-dag, fig.width=7.1, fig.height=2.4}
+
+library(grid)
+grid.newpage()
+x <- c(0.16, 0.16, 0.50, 0.84)
+y <- c(0.69, 0.31, 0.50, 0.50)
+labels <- c("Location (L)", "Time (T)", "Weather (W)", "Train delay (Y)")
+edges <- rbind(c(1, 3), c(2, 3), c(3, 4))
+style <- gpar(col = "#526B79", fill = "#526B79", lwd = 1.2)
+arrowhead <- arrow(type = "closed", length = unit(2.25, "mm"))
+
+grid.lines(c(x[1], x[1], x[4], x[4]), c(0.77, 0.92, 0.92, 0.60),
+           arrow = arrowhead, gp = style)
+grid.lines(c(x[2], x[2], x[4], x[4]), c(0.23, 0.08, 0.08, 0.40),
+           arrow = arrowhead, gp = style)
+
+for (i in seq_len(nrow(edges))) {
+  from <- edges[i, 1]
+  to <- edges[i, 2]
+  dx <- x[to] - x[from]
+  dy <- y[to] - y[from]
+  start <- min(0.10 / abs(dx), 0.08 / abs(dy))
+  end <- min(0.109 / abs(dx), 0.097 / abs(dy))
+  grid.segments(x[from] + start * dx, y[from] + start * dy,
+                x[to] - end * dx, y[to] - end * dy,
+                arrow = arrowhead, gp = style)
+}
+
+for (i in seq_along(labels)) {
+  grid.roundrect(x[i], y[i], width = 0.20, height = 0.16,
+                 r = unit(2, "mm"), gp = gpar(fill = "#E8F2F2", col = "#648D93"))
+  grid.text(labels[i], x[i], y[i], gp = gpar(col = "#182F42", fontface = "bold", fontsize = 11))
+}
+```
+
+The diagram implies the joint factorization
+$$
+p(L,T,W,Y) = p(L)p(T)p(W \mid L,T)p(Y \mid L,T,W),
+$$
+Here $L$ is location, $T$ is time, $W$ is weather, and $Y$ is train delay. The two root terms assume independence between the location and time nodes in this simplified DAG. The regression pools stations and adjusts for hour and weekday. The mix of stations and routes can still vary.
+
+## Exploratory data analysis
+
+The coverage summary reports the share of scheduled records with missing delays and compares it across hours with zero versus positive area-average precipitation. Differences alone cannot identify why records are missing. Under MCAR, recording is independent of observed information and actual delays. Under MAR, recording can depend on observed factors such as station, weather, and scheduled hour, but within those groups it is independent of actual delays. Under MNAR, the chance of a missing record still depends on the actual delay after conditioning on observed information. For example, the longest delays might be less likely to be recorded even for the same station and similar weather. The model summarizes recorded delays, so extending the estimate to all scheduled arrivals requires more information or assumptions. Thirteen station codes lacked a coordinate match and were excluded from the weather weights and the rail outcome.
+
+```{r sample-summary}
+c(hours = nrow(d), dates = length(unique(d$date)),
+  recorded = sum(d$recorded_arrivals), missing = sum(d$missing_delays))
+summary(d[c(weather_vars, "mean_delay_sec")])
+
+stations <- read.csv("station-coverage.csv")
+included <- is.finite(stations$lat) & is.finite(stations$long)
+station_totals <- aggregate(
+  cbind(stations = rep(1L, sum(included)), scheduled_rows, recorded_arrivals) ~ constituentCountry,
+  data = stations[included, ], FUN = sum
+)
+knitr::kable(station_totals)
+c(excluded_station_codes = sum(!included),
+  excluded_scheduled_rows = sum(stations$scheduled_rows[!included]))
+coverage <- aggregate(cbind(scheduled_rows, missing_delays) ~ I(rain_mm > 0),
+                      data = d, sum)
+coverage$missing_pct <- 100 * coverage$missing_delays / coverage$scheduled_rows
+coverage
+c(total_scheduled = sum(d$scheduled_rows),
+  overall_missing_pct = 100 * sum(d$missing_delays) / sum(d$scheduled_rows))
+
+aggregate(mean_delay_sec ~ I(temp_c >= 25), data = d,
+          FUN = function(y) c(hours = length(y), mean_delay = mean(y)))
+```
+
+```{r temperature-and-delay, fig.width=7.1, fig.height=4.4}
+delay <- d$mean_delay_sec
+zoom_top <- unname(quantile(delay, 0.99))
+
+temp_line <- lm(mean_delay_sec ~ temp_c, data = d)
+point_color <- "#28597666"
+line_color <- "#B44833"
+zoom_ylim <- c(floor(min(delay) / 10) * 10, zoom_top)
+par(mar = c(3.8, 4.2, 1.8, 0.65), mgp = c(2.7, 0.75, 0), las = 1)
+plot(d$temp_c, delay, pch = 16, cex = 0.75, col = point_color,
+     ylim = zoom_ylim, yaxs = "i", main = "Zoom to 99th percentile",
+     xlab = "Temperature (degrees C)", ylab = "Mean delay (seconds)")
+abline(h = 0, col = "grey75")
+abline(temp_line, col = line_color, lwd = 2)
+```
+
+```{r wind-precipitation-and-delay, fig.width=7.1, fig.height=2.9}
+wind_line <- lm(mean_delay_sec ~ wind_kmh, data = d)
+rain_line <- lm(mean_delay_sec ~ rain_mm, data = d)
+round(c(wind = cor(d$wind_kmh, delay), precipitation = cor(d$rain_mm, delay)), 2)
+
+par(mfrow = c(1, 2), mar = c(3.8, 4.2, 1.8, 0.65),
+    mgp = c(2.7, 0.75, 0), las = 1)
+plot(d$wind_kmh, delay, pch = 16, cex = 0.75, col = point_color,
+     ylim = zoom_ylim, yaxs = "i", main = "Wind speed",
+     xlab = "Wind speed (km/h)", ylab = "Mean delay (seconds)")
+abline(h = 0, col = "grey75")
+abline(wind_line, col = line_color, lwd = 2)
+plot(d$rain_mm, delay, pch = 16, cex = 0.75, col = point_color,
+     ylim = zoom_ylim, yaxs = "i", main = "Precipitation",
+     xlab = "Area-average precipitation (mm)", ylab = "Mean delay (seconds)")
+abline(h = 0, col = "grey75")
+abline(rain_line, col = line_color, lwd = 2)
+```
+
+## Linear regression
+
+The main estimate is the adjusted difference in expected hourly mean recorded delay for a 5°C higher temperature, holding scheduled hour, weekday, average precipitation, and wind speed fixed. Ordinary least squares is unbiased for the temperature coefficient if the conditional mean is correctly specified and the errors have mean zero given the predictors. Extending the estimate to all scheduled trains requires assumptions about missing delays. A causal interpretation also requires accounting for relevant confounders.
+
+The calendar model uses categorical hour and weekday. The weather model adds temperature (per 5°C), precipitation (per 0.1 mm), and wind speed (per 10 km/h). Area-average precipitation is continuous here because rain can fall in one part of the country while other parts stay dry. I divide temperature by 5 so a change from 20°C to 25°C adds one unit to the scaled predictor. The fitted values are identical if temperature is entered per 1°C instead. Dividing wind speed by 10 and precipitation by 0.1 similarly gives slopes per 10 km/h and 0.1 mm. Inference for the weather coefficients uses date-clustered standard errors.
+
+```{r linear-model}
+calendar_fit <- lm(mean_delay_sec ~ hour + weekday, data = d)
+weather_fit <- lm(mean_delay_sec ~ hour + weekday + temp_5c + rain_01mm + wind_10kmh,
+                  data = d)
+weather_terms <- c("temp_5c", "rain_01mm", "wind_10kmh")
+```
+
+```{r weather-tests}
+weather_cov <- sandwich::vcovCL(weather_fit, cluster = d$date, type = "HC1")
+weather_cov <- weather_cov[weather_terms, weather_terms]
+estimate <- coef(weather_fit)[weather_terms]
+se <- sqrt(diag(weather_cov))
+df <- length(unique(d$date)) - 1
+margin <- qt(0.975, df) * se
+p_value <- 2 * pt(abs(estimate / se), df, lower.tail = FALSE)
+round(cbind(estimate, lower = estimate - margin, upper = estimate + margin,
+            p_value), 3)
+
+q <- length(weather_terms)
+joint_f <- drop(crossprod(estimate, solve(weather_cov, estimate))) / q
+c(F = joint_f, p_value = pf(joint_f, q, df, lower.tail = FALSE))
+```
+
+The individual temperature test is statistically significant at the 5% level (p = 0.045), with a wide 95% confidence interval of 0.5 to 43.2 seconds more delay per 5°C. The precipitation and wind intervals both include zero. The individual tests use no multiple-testing adjustment. The joint test of the three weather coefficients gives p = 0.181, so the weather terms as a group fall short of significance at the 5% level.
+
+## Model comparison
+
+For both models, I held out each of the four July weeks in turn, fit the model on the other three, and predicted the hours in the held-out week. The root mean squared error (RMSE) is calculated by pooling the held-out predictions across all four weeks. Adjusted R-squared comes from fits to the full sample.
+
+```{r held-out-weeks}
+d$week <- as.integer(d$date - min(d$date)) %/% 7
+week_ids <- sort(unique(d$week))
+stopifnot(length(week_ids) == 4)
+
+models <- list("Calendar only" = calendar_fit,
+               "Calendar and weather" = weather_fit)
+predictions <- matrix(NA_real_, nrow = nrow(d), ncol = length(models),
+                      dimnames = list(NULL, names(models)))
+for (week in week_ids) {
+  test <- d$week == week
+  for (model in names(models)) {
+    training_fit <- lm(formula(models[[model]]), data = d[!test, ])
+    predictions[test, model] <- predict(training_fit, newdata = d[test, ])
+  }
+}
+stopifnot(all(is.finite(predictions)))
+
+rmse <- sqrt(colMeans((d$mean_delay_sec - predictions)^2))
+adjusted_r2 <- vapply(models, function(fit) summary(fit)$adj.r.squared, numeric(1))
+comparison <- data.frame(
+  Model = names(models),
+  "Adjusted R-squared" = sprintf("%.3f", adjusted_r2),
+  "Held-out RMSE (seconds)" = sprintf("%.1f", rmse),
+  check.names = FALSE
+)
+knitr::kable(comparison)
+```
+
+The held-out RMSE compares prediction on weeks excluded from training. The model with the smaller held-out RMSE is `r names(which.min(rmse))`. I use the weather model to estimate the adjusted weather associations.
+
+## Residual checks
+
+A positive residual means the recorded delay was longer than the model predicted. The left panel shows how the spread of errors changes with fitted delay. The right panel shows the errors in time order. Lines connect adjacent observations only when they are one hour apart on the same date.
+
+```{r residual-checks, fig.width=7.1, fig.height=2.7}
+error <- residuals(weather_fit)
+hours <- seq_len(nrow(d))
+scheduled_hour <- as.integer(as.character(d$hour))
+consecutive_hours <- which(
+  d$date[-nrow(d)] == d$date[-1] & diff(scheduled_hour) == 1L
+)
+week_starts <- which(!duplicated(d$week))
+
+par(mfrow = c(1, 2), mar = c(3.4, 3.8, 1.7, 0.7),
+    mgp = c(2.45, 0.67, 0), las = 1)
+plot(fitted(weather_fit), error, pch = 16, col = "#28597666", cex = 0.8,
+     main = "Residuals vs. fitted values", xlab = "Fitted delay (seconds)",
+     ylab = "Residual (seconds)")
+abline(h = 0, col = "grey55", lty = 2)
+lines(lowess(fitted(weather_fit), error), col = "#B44833", lwd = 1.5)
+
+plot(hours, error, type = "n", xaxt = "n", main = "Residuals over time",
+     xlab = "Week starting", ylab = "Residual (seconds)")
+axis(1, at = week_starts, labels = format(d$date[week_starts], "%b %d"))
+abline(v = week_starts, col = "grey88")
+abline(h = 0, col = "grey55", lty = 2)
+segments(consecutive_hours, error[consecutive_hours],
+         consecutive_hours + 1L, error[consecutive_hours + 1L],
+         col = "#527C9C")
+points(hours, error, pch = 16, col = "#285976", cex = 0.45)
+consecutive_correlation <- cor(error[consecutive_hours], error[consecutive_hours + 1L])
+c(consecutive_hour_correlation = round(consecutive_correlation, 2),
+  largest_positive_residual_seconds = round(max(error), 1))
+```
+
+The residual correlation measures whether the model tended to make similar errors in consecutive hours on the same date. Clustering the standard errors by date accounts for unequal error variance and dependence among hours within each date when calculating confidence intervals and p-values.
+
+## Weather PCA
+
+I centered and scaled temperature, precipitation, and wind speed to mean zero and standard deviation one before running PCA. The first two components capture 39.6% and 32.1% of weather variation. Each dot is one hour, placed by its standardized PC1 and PC2 scores. Orange marks hours with mean recorded delay above zero. Blue marks hours with mean recorded delay at or below zero. PCA uses only weather variables, and the delay colors are added after fitting.
+
+Each arrow starts at zero, and its tip gives the variable's correlations with PC1 and PC2. Hours farther along an arrow tend to have higher values of that weather variable, and longer arrows indicate more of a variable's variation is captured by the two plotted components. All three variables point right on PC1, with wind pointing most strongly in that direction. On PC2, temperature points up and precipitation points down, so higher PC2 scores generally correspond to warmer, drier hours. Hours with this warmer, drier pattern were more often late on average.
+
+```{r weather-pca}
+weather_pca <- prcomp(d[weather_vars], center = TRUE, scale. = TRUE)
+variance_pct <- 100 * weather_pca$sdev^2 / sum(weather_pca$sdev^2)
+signs <- sign(c(weather_pca$rotation["temp_c", 1],
+                weather_pca$rotation["wind_kmh", 2]))
+scores <- sweep(weather_pca$x[, 1:2], 2, signs, "*")
+standard_scores <- scale(scores)
+loadings <- cor(d[weather_vars], scores)
+round(variance_pct, 1)
+round(loadings, 2)
+```
+
+```{r weather-pca-biplot, fig.width=7.1, fig.height=4.75}
+par(mar = c(4.3, 4.5, 1.1, 0.9))
+later <- d$mean_delay_sec > 0
+dot_colors <- c("#527C9C88", "#C96A4388")
+plot(standard_scores, type = "n", asp = 1,
+     xlab = sprintf("PC1 (%.1f%%)", variance_pct[1]),
+     ylab = sprintf("PC2 (%.1f%%)", variance_pct[2]))
+grid(col = "grey87", lty = 1)
+abline(h = 0, v = 0, col = "grey53")
+points(standard_scores, pch = 16, cex = 0.8, col = dot_colors[1 + later])
+arrows(0, 0, loadings[, 1], loadings[, 2], length = 0.08,
+       col = "#192D45", lwd = 2.5)
+text(loadings[, 1], loadings[, 2],
+     labels = c("Temperature", "Precipitation", "Wind"),
+     pos = c(4, 1, 4), offset = 0.45, cex = 0.89, font = 2, col = "#192D45")
+legend("bottomleft", c("Late on average", "On time or early on average"),
+       pch = 16, col = rev(dot_colors), bty = "n", cex = 0.85)
+```
+
+## Future work
+
+Compare individual stations, corridors, or regions across Great Britain using temperature, precipitation, and wind matched to each place and hour. That would show whether the pooled association is widespread or concentrated in particular locations. Add measures such as trains scheduled per hour, actual throughput, and disruption logs to study whether congested periods have different delays and whether the weather association changes when those conditions are measured.
