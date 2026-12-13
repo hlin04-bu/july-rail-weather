@@ -1,29 +1,19 @@
 # Weather and Train Arrival Delays in Great Britain
 
-This project examines how hourly temperature, precipitation, and wind speed relate to recorded train delays in July 2026.
+This MA 678 final project examines how temperature, precipitation, and wind speed were associated with hourly mean recorded train arrival delays across Great Britain in July 2026.
+
+## Report and presentation
+
+- [LaTeX Final.pdf](LaTeX%20Final.pdf) — final report
+- [Slides Final.pdf](Slides%20Final.pdf) — final presentation
 
 ## Run the analysis
 
-Open July-GB-Weather.Rmd in RStudio. Install rmarkdown and sandwich if needed, then select Knit. The four CSV files are plain data with column headers.
+Open [July-GB-Weather.Rmd](July-GB-Weather.Rmd) in RStudio. Keep the four CSVs in the same folder, install `rmarkdown` and `sandwich` if needed, and select **Knit** to generate the HTML analysis.
 
 | File | Contents |
 | --- | --- |
-| july-gb-arrivals.csv | Hourly recorded delay and arrival counts from the Geminos collection of National Rail Historical Service Performance records. |
-| july-gb-weather.csv | Hourly averages of ERA5 temperature, precipitation, and wind speed from Open-Meteo. |
-| station-coverage.csv | Station counts and coordinate matches used in the notebook's coverage summary. |
-| weather-grid-weights.csv | Coordinates and station weights for the 48 weather grid points. |
-
-## Rebuild the inputs
-
-The included hourly CSVs are sufficient for the model. Rebuilding the rail inputs requires the original Geminos dataset.csv and station_reference.csv, plus the data.table package. The weather download requires jsonlite and internet access.
-
-    Rscript scripts/prepare-rail.R /path/to/dataset.csv /path/to/station_reference.csv .
-    Rscript scripts/download-weather.R weather-grid-weights.csv july-gb-weather.csv
-
-## Report
-
-The report folder contains the final LaTeX file and its figures. Compile main.tex with XeLaTeX from that folder.
-
-The exact final Overleaf ZIP is [Final-Overleaf-Project.zip](Final-Overleaf-Project.zip).
-
-The latest PDFs are [LaTeX Final.pdf](LaTeX%20Final.pdf) and [Slides Final.pdf](Slides%20Final.pdf).
+| [july-gb-arrivals.csv](july-gb-arrivals.csv) | Hourly mean recorded delay and counts of scheduled arrivals, recorded arrivals, and missing delays. |
+| [july-gb-weather.csv](july-gb-weather.csv) | Hourly temperature, precipitation, and wind speed. |
+| [station-coverage.csv](station-coverage.csv) | Station coverage and coordinates. |
+| [weather-grid-weights.csv](weather-grid-weights.csv) | Coordinates and station weights for the 48 weather grid points. |
