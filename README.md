@@ -24,4 +24,6 @@ The included hourly CSVs are sufficient for the model. Rebuilding the rail input
 
 The report folder contains the final LaTeX file and its figures. Compile main.tex with XeLaTeX from that folder.
 
-The exact final Overleaf ZIP is [Final-Overleaf-Project.zip](Final-Overleaf-Project.zip). The class presentation is available as [Presentation.pdf](Presentation.pdf).
+The exact final Overleaf ZIP is [Final-Overleaf-Project.zip](Final-Overleaf-Project.zip).
+
+The latest PDFs are [LaTeX Final.pdf](LaTeX%20Final.pdf) and [Slides Final.pdf](Slides%20Final.pdf).
