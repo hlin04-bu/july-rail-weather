@@ -8,10 +8,6 @@ output: html_document
 knitr::opts_chunk$set(dev = "png", dpi = 240, fig.path = "figures/")
 ```
 
-## Research question and data
-
-How were temperature, precipitation, and wind speed associated with mean recorded train arrival delay across the sampled stations in Great Britain? The analysis uses 380 scheduled hours across 20 weekdays in July 2026. The rail input came from the supplied dataset and covers located stations in England, Scotland, and Wales. Weather comes from 48 ERA5 points obtained through [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api), weighted by the number of included stations assigned to each point. Each hour receives equal weight. Weather timestamps are converted from UTC to British Summer Time before joining with scheduled arrivals. The cached weather CSV contains the station-weighted means.
-
 ```{r merge-data}
 rail <- read.csv("july-gb-arrivals.csv")
 weather <- read.csv("july-gb-weather.csv")
@@ -35,52 +31,11 @@ d$temp_5c <- d$temp_c / 5
 d$wind_10kmh <- d$wind_kmh / 10
 ```
 
-## Study diagram
-
-```{r study-dag, fig.width=7.1, fig.height=2.4}
-
-library(grid)
-grid.newpage()
-x <- c(0.16, 0.16, 0.50, 0.84)
-y <- c(0.69, 0.31, 0.50, 0.50)
-labels <- c("Location (L)", "Time (T)", "Weather (W)", "Train delay (Y)")
-edges <- rbind(c(1, 3), c(2, 3), c(3, 4))
-style <- gpar(col = "#526B79", fill = "#526B79", lwd = 1.2)
-arrowhead <- arrow(type = "closed", length = unit(2.25, "mm"))
-
-grid.lines(c(x[1], x[1], x[4], x[4]), c(0.77, 0.92, 0.92, 0.60),
-           arrow = arrowhead, gp = style)
-grid.lines(c(x[2], x[2], x[4], x[4]), c(0.23, 0.08, 0.08, 0.40),
-           arrow = arrowhead, gp = style)
-
-for (i in seq_len(nrow(edges))) {
-  from <- edges[i, 1]
-  to <- edges[i, 2]
-  dx <- x[to] - x[from]
-  dy <- y[to] - y[from]
-  start <- min(0.10 / abs(dx), 0.08 / abs(dy))
-  end <- min(0.109 / abs(dx), 0.097 / abs(dy))
-  grid.segments(x[from] + start * dx, y[from] + start * dy,
-                x[to] - end * dx, y[to] - end * dy,
-                arrow = arrowhead, gp = style)
-}
-
-for (i in seq_along(labels)) {
-  grid.roundrect(x[i], y[i], width = 0.20, height = 0.16,
-                 r = unit(2, "mm"), gp = gpar(fill = "#E8F2F2", col = "#648D93"))
-  grid.text(labels[i], x[i], y[i], gp = gpar(col = "#182F42", fontface = "bold", fontsize = 11))
-}
-```
 
 The diagram implies the joint factorization
 $$
 p(L,T,W,Y) = p(L)p(T)p(W \mid L,T)p(Y \mid L,T,W),
 $$
-Here $L$ is location, $T$ is time, $W$ is weather, and $Y$ is train delay. The two root terms assume independence between the location and time nodes in this simplified DAG. The regression pools stations and adjusts for hour and weekday. The mix of stations and routes can still vary.
-
-## Exploratory data analysis
-
-The coverage summary reports the share of scheduled records with missing delays and compares it across hours with zero versus positive area-average precipitation. Differences alone cannot identify why records are missing. Under MCAR, recording is independent of observed information and actual delays. Under MAR, recording can depend on observed factors such as station, weather, and scheduled hour, but within those groups it is independent of actual delays. Under MNAR, the chance of a missing record still depends on the actual delay after conditioning on observed information. For example, the longest delays might be less likely to be recorded even for the same station and similar weather. The model summarizes recorded delays, so extending the estimate to all scheduled arrivals requires more information or assumptions. Thirteen station codes lacked a coordinate match and were excluded from the weather weights and the rail outcome.
 
 ```{r sample-summary}
 c(hours = nrow(d), dates = length(unique(d$date)),
